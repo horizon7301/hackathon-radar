@@ -44,27 +44,55 @@ pip install -e .
 hackathon-radar --dry-run
 ```
 
-### 2. 配置推送渠道
+### 2. 推送渠道对比与配置
 
-复制配置模板：
+| 渠道 | 费用 / 门槛 | 特点 | 所需环境变量 |
+| :--- | :--- | :--- | :--- |
+| **Discord Webhook（推荐）** | 完全免费、零实名 | 富文本 Embed 卡片、自动按平台配色、无每日条数焦虑 | `DISCORD_WEBHOOK_URL` |
+| **微信 · WxPusher（微信首选）** | 免费、免付费实名 | 官方服务号直推个人微信，微信扫码即可创建应用 | `WXPUSHER_APP_TOKEN`、`WXPUSHER_UIDS` |
+| **微信 · Server酱** | 免费（5 条/天） | 配置最简（只需 1 个 Key），因本工具自动合并汇总，日常够用 | `SERVERCHAN_SENDKEY` |
+| **企业微信群机器人** | 免费 | 适合团队/社群企微群播报 | `WECOM_WEBHOOK_URL` |
+| **微信 · PushPlus** | 需付费实名认证 | 支持个人与一对多主题推送（如已有账号可直接复用） | `PUSHPLUS_TOKEN` |
+
+复制配置模板并在 `.env` 中填入任意一个或多个渠道凭据（填了即自动启用，无需改动 `config.yaml`）：
 
 ```bash
 cp config.example.yaml config.yaml
 cp .env.example .env
 ```
 
-在 `.env` 中填入你选用的渠道凭据（填了即自动启用）：
-
-- **微信（推荐 PushPlus）**：前往 [pushplus.plus](https://www.pushplus.plus/) 微信扫码获取 Token，填入 `PUSHPLUS_TOKEN=...`
-- **微信（备选 WxPusher）**：填入 `WXPUSHER_APP_TOKEN` 和 `WXPUSHER_UIDS`
-- **微信（备选 Server酱）**：填入 `SERVERCHAN_SENDKEY`
-- **Discord（备选）**：在频道设置创建 Webhook，填入 `DISCORD_WEBHOOK_URL=...`
-
 > 注意：`config.yaml`、`.env` 和 `data/` 已加入 `.gitignore`，不会误提交到你的 GitHub 仓库。
 
-### 3. VPS 部署（推荐）
+### 3. GitHub Actions 零服务器部署（推荐，完全免费）
 
-#### 方式 A：Docker Compose
+仓库已内置 [`.github/workflows/tracker.yml`](.github/workflows/tracker.yml)，无需购买 VPS：
+
+1. Fork（或推送）本仓库到你的 GitHub 账号
+2. 在仓库进入 **Settings → Secrets and variables → Actions → New repository secret**，添加你选择的渠道 Secret（例如 `DISCORD_WEBHOOK_URL` 或 `WXPUSHER_APP_TOKEN` + `WXPUSHER_UIDS`）
+3. 进入仓库顶部 **Actions → Hackathon Radar → Run workflow**：
+   - 勾选 `force_notify` 即可**立即收到一次当前存量比赛的测试推送**并写入数据库
+   - 不勾选则会静默初始化数据库（防刷屏）
+4. 之后每 2 小时自动轮询，发现新比赛即自动推送，并自动提交 `data/hackathons.db` 持久化状态
+
+### 4. VPS 部署（可选）
+
+#### 方式 A：纯 Python + Cron（适合 1G 内存小鸡，零常驻内存）
+
+```bash
+apt update && apt install -y git python3 python3-venv
+git clone https://github.com/<your-username>/hackathon-radar.git
+cd hackathon-radar
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e .
+
+# 首次静默初始化
+hackathon-radar --config config.yaml --seed
+
+# 添加 crontab（每小时执行一次）
+0 * * * * cd /path/to/hackathon-radar && /path/to/hackathon-radar/.venv/bin/hackathon-radar --config config.yaml --once >> data/cron.log 2>&1
+```
+
+#### 方式 B：Docker Compose
 
 ```bash
 # 首次静默初始化数据库，避免把历史存量比赛一次性全推出来
@@ -73,24 +101,6 @@ docker compose run --rm hackathon-radar --config /app/config.yaml --seed
 # 启动后台定时轮询（默认每 60 分钟检查一次）
 docker compose up -d
 ```
-
-#### 方式 B：Linux Cron
-
-```bash
-# 首次静默初始化
-hackathon-radar --config /path/to/config.yaml --seed
-
-# 添加 crontab（每小时执行一次）
-0 * * * * cd /path/to/hackathon-radar && /path/to/.venv/bin/hackathon-radar --config config.yaml --once >> data/cron.log 2>&1
-```
-
-### 4. GitHub Actions 零服务器部署（可选）
-
-仓库已内置 [`.github/workflows/tracker.yml`](.github/workflows/tracker.yml)：
-
-1. Fork 本仓库
-2. 在仓库 `Settings -> Secrets and variables -> Actions` 中添加推送凭据（如 `PUSHPLUS_TOKEN` 或 `DISCORD_WEBHOOK_URL`）
-3. 手动触发一次 `Hackathon Radar` workflow 完成首次冷启动，之后每 2 小时自动运行
 
 ## 常用 CLI 参数
 

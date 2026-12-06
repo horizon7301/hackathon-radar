@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 import httpx
@@ -55,6 +56,17 @@ class DiscordWebhookNotifier(Notifier):
     def __init__(self, config: DiscordConfig) -> None:
         self.config = config
 
+    def _post_with_retry(self, client: httpx.Client, payload: dict[str, Any]) -> None:
+        for attempt in range(3):
+            resp = client.post(self.config.webhook_url, json=payload)
+            if resp.status_code == 429 and attempt < 2:
+                retry_after = float(resp.json().get("retry_after", 1.5))
+                logger.warning("[%s] rate limited, retrying after %.2fs", self.name, retry_after)
+                time.sleep(min(retry_after + 0.2, 10.0))
+                continue
+            resp.raise_for_status()
+            return
+
     def send_hackathons(self, client: httpx.Client, hackathons: list[Hackathon]) -> None:
         if not hackathons:
             return
@@ -67,8 +79,9 @@ class DiscordWebhookNotifier(Notifier):
             }
             if i == 0:
                 payload["content"] = f"🚀 **发现 {len(hackathons)} 场符合条件的新黑客松！**"
-            resp = client.post(self.config.webhook_url, json=payload)
-            resp.raise_for_status()
+            self._post_with_retry(client, payload)
+            if i + self.MAX_EMBEDS_PER_REQUEST < len(embeds):
+                time.sleep(0.6)
         logger.info("[%s] sent %d hackathon embeds", self.name, len(hackathons))
 
     def send_alert(self, client: httpx.Client, title: str, message: str) -> None:

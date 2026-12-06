@@ -5,6 +5,12 @@ on:
     # Run every 2 hours
     - cron: "0 */2 * * *"
   workflow_dispatch:
+    inputs:
+      force_notify:
+        description: "首次运行也强制发送推送（用于测试渠道连通性）"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -38,7 +44,11 @@ jobs:
           if [ -f "config.yaml" ]; then
             CONFIG_FILE="config.yaml"
           fi
-          hackathon-radar --config "$CONFIG_FILE" --once
+          EXTRA_ARGS=""
+          if [ "${{ inputs.force_notify }}" = "true" ]; then
+            EXTRA_ARGS="--force-notify"
+          fi
+          hackathon-radar --config "$CONFIG_FILE" --once $EXTRA_ARGS
 
       - name: Persist SQLite state
         run: |
