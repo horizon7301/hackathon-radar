@@ -19,7 +19,7 @@
   - 个人微信：**PushPlus**、**WxPusher**、**Server酱**（官方服务号直达个人微信）
   - 群聊通知：**企业微信群机器人**、**Discord Webhook（富文本 Embed 卡片）**
 - **异常自检告警**：任意平台接口异常时自动推送告警消息，避免静默失效
-- **可扩展过滤管线**：内置 `FilterPipeline` 接口，方便后续接入 LLM 进行个性化筛选与中文摘要
+- **可选 LLM 个性化筛选 & 中文速览**：原生支持 DeepSeek / Gemini / OpenAI 等任意 OpenAI 兼容接口，先去重再批量打分（1~10 分），过滤低匹配比赛，并在 Discord / 微信卡片中附带中文速览与推荐理由；个人偏好可保存在私有 GitHub Secret（`LLM_PROFILE`）中不对外暴露
 
 ## 快速开始
 
@@ -102,27 +102,41 @@ docker compose run --rm hackathon-radar --config /app/config.yaml --seed
 docker compose up -d
 ```
 
+### 5. 可选：启用 LLM 个性化筛选与中文速览（DeepSeek / Gemini / OpenAI）
+
+不配置 `LLM_API_KEY` 时，工具默认作为纯规则开源追踪器运行；填上 API Key 即可自动开启 AI 打分过滤与中文速览：
+
+1. 参考 [`profile.example.md`](profile.example.md) 写一段你的技术栈、偏好赛道与过滤规则
+2. 在 GitHub 仓库 **Settings → Secrets and variables → Actions** 中新增以下 Secret（个人偏好全程保密，不会出现在公开仓库）：
+   - `LLM_API_KEY`：你的 DeepSeek（或其他兼容服务）API Key
+   - `LLM_PROFILE`：粘贴你的个性化偏好说明（纯文本或 Markdown）
+   - 可选：`LLM_BASE_URL`（默认 `https://api.deepseek.com/v1`）、`LLM_MODEL`（默认 `deepseek-chat`）、`LLM_MIN_SCORE`（默认 `6`，低于该分数的比赛自动过滤并标记已读，下次不会重复消耗 Token）
+3. 进入 **Actions → Hackathon Radar → Run workflow**，在 `test_llm_count` 里填 `5` 并运行，即可立刻用最近 5 场比赛在 Discord/微信里预览 AI 评分和中文速览卡片
+
 ## 常用 CLI 参数
 
-| 参数              | 说明                                               |
-| :---------------- | :------------------------------------------------- |
-| `--dry-run`       | 仅抓取、过滤并在终端预览推送内容，不写库不推送     |
-| `--seed`          | 将当前所有符合条件的比赛写入 SQLite 但不发送通知   |
-| `--once`          | 执行单次轮询后退出（适合 Cron / GitHub Actions）   |
+| 参数 | 说明 |
+| :--- | :--- |
+| `--dry-run` | 仅抓取、过滤并在终端预览推送内容，不写库不推送 |
+| `--seed` | 将当前所有符合条件的比赛写入 SQLite 但不发送通知 |
+| `--once` | 执行单次轮询后退出（适合 Cron / GitHub Actions） |
 | `--interval 3600` | 常驻循环模式，每 N 秒轮询一次（适合 Docker / VPS） |
-| `--force-notify`  | 即使首次空库也强制推送（覆盖 `seed_on_first_run`） |
-| `--config PATH`   | 指定配置文件路径                                   |
+| `--force-notify` | 即使首次空库也强制推送（覆盖 `seed_on_first_run`） |
+| `--no-llm` | 临时跳过 LLM 筛选（即使已配置 `LLM_API_KEY`） |
+| `--test-llm N` | 抽样最近 N 场已清洗比赛走 LLM 评分并推送测试（不改动去重库） |
+| `--config PATH` | 指定配置文件路径 |
 
 ## 架构概览
 
 ```text
 src/hackathon_radar/
-├── models.py        # 统一 Hackathon 数据模型与跨平台指纹
-├── config.py        # YAML + .env 配置加载
+├── models.py        # 统一 Hackathon / LLMReview 数据模型与跨平台指纹
+├── config.py        # YAML + .env / GitHub Secrets 配置加载
 ├── sources/         # 平台抓取器 (devpost.py / dorahacks.py / mlh.py)
-├── filters.py       # 形式与地区过滤管线 (预留 LLM Filter 扩展点)
+├── filters.py       # 形式与地区规则过滤管线
+├── llm.py           # OpenAI 兼容批量 LLM 个性化打分与中文速览模块
 ├── storage.py       # SQLite 增量与跨平台去重存储
-├── notifiers/       # 微信 (PushPlus/WxPusher/Server酱/企微) & Discord 推送
+├── notifiers/       # Discord Embed & 微信 (WxPusher/Server酱/企微/PushPlus) 推送
 └── cli.py           # CLI 与定时调度入口
 ```
 

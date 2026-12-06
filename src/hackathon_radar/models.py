@@ -16,6 +16,17 @@ class EventMode(StrEnum):
 
 
 @dataclass(slots=True)
+class LLMReview:
+    """Personalized evaluation produced by the optional LLM filter."""
+
+    score: int  # 1..10
+    recommend: bool
+    summary_zh: str = ""
+    reason_zh: str = ""
+    model: str = ""
+
+
+@dataclass(slots=True)
 class Hackathon:
     """Normalized hackathon record shared across all scrapers, filters, and notifiers."""
 
@@ -37,6 +48,7 @@ class Hackathon:
     invite_only: bool = False
     external_website: str = ""
     raw_meta: dict[str, Any] = field(default_factory=dict)
+    llm_review: LLMReview | None = None
 
     @property
     def unique_key(self) -> str:

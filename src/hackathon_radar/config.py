@@ -103,10 +103,25 @@ class StorageConfig:
 
 
 @dataclass
+class LLMConfig:
+    enabled: bool = False
+    base_url: str = "https://api.deepseek.com/v1"
+    api_key: str = ""
+    model: str = "deepseek-chat"
+    min_score: int = 6
+    batch_size: int = 10
+    timeout: float = 60.0
+    fail_open: bool = True
+    profile_path: str = "profile.md"
+    profile_text: str = ""
+
+
+@dataclass
 class AppConfig:
     storage: StorageConfig = field(default_factory=StorageConfig)
     sources: SourcesConfig = field(default_factory=SourcesConfig)
     filters: FiltersConfig = field(default_factory=FiltersConfig)
+    llm: LLMConfig = field(default_factory=LLMConfig)
     notifications: NotificationsConfig = field(default_factory=NotificationsConfig)
 
 
@@ -140,6 +155,7 @@ def load_config(
     storage_raw = _get(raw, "storage", {})
     sources_raw = _get(raw, "sources", {})
     filters_raw = _get(raw, "filters", {})
+    llm_raw = _get(raw, "llm", {})
     notif_raw = _get(raw, "notifications", {})
     wechat_raw = _get(notif_raw, "wechat", {})
     discord_raw = _get(notif_raw, "discord", {})
@@ -171,6 +187,29 @@ def load_config(
     wecom_url = os.getenv("WECOM_WEBHOOK_URL", _get(wc_raw, "webhook_url", "")).strip()
     discord_url = os.getenv("DISCORD_WEBHOOK_URL", _get(discord_raw, "webhook_url", "")).strip()
 
+    llm_api_key = os.getenv("LLM_API_KEY", _get(llm_raw, "api_key", "")).strip()
+    llm_base_url = (
+        os.getenv("LLM_BASE_URL", "").strip()
+        or str(_get(llm_raw, "base_url", "https://api.deepseek.com/v1")).strip()
+    )
+    llm_model = (
+        os.getenv("LLM_MODEL", "").strip()
+        or str(_get(llm_raw, "model", "deepseek-chat")).strip()
+    )
+    llm_min_score_env = os.getenv("LLM_MIN_SCORE", "").strip()
+    llm_min_score = (
+        int(llm_min_score_env)
+        if llm_min_score_env.isdigit()
+        else int(_get(llm_raw, "min_score", 6))
+    )
+    llm_profile_path = str(_get(llm_raw, "profile_path", "profile.md")).strip()
+    llm_profile_text = os.getenv("LLM_PROFILE", "").strip()
+    if not llm_profile_text:
+        for p in (Path(llm_profile_path), Path("profile.example.md")):
+            if p.exists():
+                llm_profile_text = p.read_text(encoding="utf-8").strip()
+                break
+
     return AppConfig(
         storage=StorageConfig(
             db_path=os.getenv(
@@ -200,6 +239,18 @@ def load_config(
             in_person_regions=list(_get(filters_raw, "in_person_regions", ["CN_MAINLAND"])),
             extra_location_keywords=list(_get(filters_raw, "extra_location_keywords", [])),
             exclude_invite_only=bool(_get(filters_raw, "exclude_invite_only", True)),
+        ),
+        llm=LLMConfig(
+            enabled=bool(_get(llm_raw, "enabled", False)) or bool(llm_api_key),
+            base_url=llm_base_url,
+            api_key=llm_api_key,
+            model=llm_model,
+            min_score=llm_min_score,
+            batch_size=max(1, int(_get(llm_raw, "batch_size", 10))),
+            timeout=float(_get(llm_raw, "timeout", 60.0)),
+            fail_open=bool(_get(llm_raw, "fail_open", True)),
+            profile_path=llm_profile_path,
+            profile_text=llm_profile_text,
         ),
         notifications=NotificationsConfig(
             seed_on_first_run=bool(_get(notif_raw, "seed_on_first_run", True)),

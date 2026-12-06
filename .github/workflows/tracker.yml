@@ -7,10 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       force_notify:
-        description: "首次运行也强制发送推送（用于测试渠道连通性）"
+        description: "首次空库也强制推送（用于测试渠道连通性）"
         required: false
         default: false
         type: boolean
+      test_llm_count:
+        description: "抽样测试最近 N 场已清洗比赛走 LLM 评分并推送（0 表示正常增量模式）"
+        required: false
+        default: "0"
+        type: string
 
 permissions:
   contents: write
@@ -32,13 +37,19 @@ jobs:
 
       - name: Run Hackathon Radar
         env:
-          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
-          PUSHPLUS_TOPIC: ${{ secrets.PUSHPLUS_TOPIC }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           WXPUSHER_APP_TOKEN: ${{ secrets.WXPUSHER_APP_TOKEN }}
           WXPUSHER_UIDS: ${{ secrets.WXPUSHER_UIDS }}
           SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
           WECOM_WEBHOOK_URL: ${{ secrets.WECOM_WEBHOOK_URL }}
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          PUSHPLUS_TOPIC: ${{ secrets.PUSHPLUS_TOPIC }}
+          # Optional LLM personalized filter (DeepSeek / Gemini / OpenAI compatible)
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          LLM_MIN_SCORE: ${{ secrets.LLM_MIN_SCORE }}
+          LLM_PROFILE: ${{ secrets.LLM_PROFILE }}
         run: |
           CONFIG_FILE="config.example.yaml"
           if [ -f "config.yaml" ]; then
@@ -46,7 +57,11 @@ jobs:
           fi
           EXTRA_ARGS=""
           if [ "${{ inputs.force_notify }}" = "true" ]; then
-            EXTRA_ARGS="--force-notify"
+            EXTRA_ARGS="$EXTRA_ARGS --force-notify"
+          fi
+          TEST_N="${{ inputs.test_llm_count }}"
+          if [ -n "$TEST_N" ] && [ "$TEST_N" != "0" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --test-llm $TEST_N"
           fi
           hackathon-radar --config "$CONFIG_FILE" --once $EXTRA_ARGS
 

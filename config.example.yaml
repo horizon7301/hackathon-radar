@@ -33,6 +33,22 @@ filters:
   # Exclude invite-only / private hackathons
   exclude_invite_only: true
 
+llm:
+  # Optional personalized AI filter & Chinese digest (auto-enabled when LLM_API_KEY is set).
+  # Supports DeepSeek, Gemini OpenAI endpoint, OpenAI, OpenRouter, SiliconFlow, etc.
+  enabled: false
+  base_url: "https://api.deepseek.com/v1"
+  model: "deepseek-chat"
+  # Minimum AI match score (1-10) required to push a hackathon
+  min_score: 6
+  # Number of hackathons evaluated per LLM API request
+  batch_size: 10
+  timeout: 60
+  # If the LLM API fails, still deliver un-scored hackathons instead of dropping them
+  fail_open: true
+  # Local profile file (overridden by LLM_PROFILE environment variable / GitHub Secret)
+  profile_path: "profile.md"
+
 notifications:
   # On the very first run with an empty database, record existing hackathons
   # without spamming notifications (recommended: true).

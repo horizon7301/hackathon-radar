@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 
 from hackathon_radar.config import AppConfig, load_config
 from hackathon_radar.filters import FilterPipeline, RuleFilter
+from hackathon_radar.llm import LLMFilter
 from hackathon_radar.models import Hackathon
 from hackathon_radar.notifiers import (
     build_notifiers,
@@ -27,6 +28,7 @@ class RunResult:
     fetched_total: int = 0
     filtered_total: int = 0
     new_total: int = 0
+    llm_rejected_total: int = 0
     seeded: bool = False
     notified_channels: list[str] = field(default_factory=list)
     source_errors: dict[str, str] = field(default_factory=dict)
@@ -39,8 +41,10 @@ def run_once(
     dry_run: bool = False,
     seed: bool = False,
     force_notify: bool = False,
+    no_llm: bool = False,
+    test_llm_count: int = 0,
 ) -> RunResult:
-    """Execute one full fetch -> filter -> deduplicate -> notify cycle."""
+    """Execute one full fetch -> filter -> deduplicate -> (optional LLM) -> notify cycle."""
     result = RunResult()
     sources = build_sources(config.sources)
     notifiers = build_notifiers(config.notifications)
@@ -63,63 +67,96 @@ def run_once(
         result.filtered_total = len(filtered)
 
         is_first_run = storage.is_empty()
-        should_seed = seed or (
-            is_first_run and config.notifications.seed_on_first_run and not force_notify
-        )
+        should_seed = (
+            seed or (is_first_run and config.notifications.seed_on_first_run and not force_notify)
+        ) and test_llm_count <= 0
 
-        new_items = storage.filter_new(filtered)
-        result.new_items = new_items
-        result.new_total = len(new_items)
+        if test_llm_count > 0:
+            candidate_items = filtered[:test_llm_count]
+            logger.info(
+                "[test-llm] sampling latest %d rule-matched hackathons for LLM test",
+                len(candidate_items),
+            )
+        else:
+            candidate_items = storage.filter_new(filtered)
+
+        if should_seed and not dry_run:
+            storage.mark_seen(candidate_items, notified=False)
+            result.seeded = True
+            result.new_total = len(candidate_items)
+            result.new_items = candidate_items
+            logger.info(
+                "Initial seed completed: recorded %d matching hackathons without sending alerts.",
+                len(candidate_items),
+            )
+            return result
+
+        # Optional Phase 2: Personalized LLM evaluation & score filtering (only on new items!)
+        llm_rejected: list[Hackathon] = []
+        items_to_notify = candidate_items
+        if candidate_items and config.llm.enabled and not no_llm:
+            if not config.llm.api_key:
+                logger.warning("LLM filter is enabled but LLM_API_KEY is missing; skipping LLM.")
+            else:
+                llm_filter = LLMFilter(config.llm)
+                items_to_notify, llm_rejected = llm_filter.filter_and_annotate(
+                    client, candidate_items
+                )
+                result.llm_rejected_total = len(llm_rejected)
+
+        result.new_items = items_to_notify
+        result.new_total = len(items_to_notify)
 
         if dry_run:
             logger.info(
-                "[dry-run] fetched=%d, matched_filter=%d, new=%d",
+                "[dry-run] fetched=%d, matched_filter=%d, candidates=%d, "
+                "llm_rejected=%d, to_notify=%d",
                 result.fetched_total,
                 result.filtered_total,
+                len(candidate_items),
+                result.llm_rejected_total,
                 result.new_total,
             )
-            if new_items:
+            if items_to_notify:
                 print("\n" + "=" * 60)
-                print(format_digest_title(new_items))
+                print(format_digest_title(items_to_notify))
                 print("=" * 60)
-                print(format_digest_markdown(new_items))
+                print(format_digest_markdown(items_to_notify))
                 print("=" * 60 + "\n")
             else:
-                print("No new matching hackathons found.")
+                print("No new matching hackathons to notify.")
             return result
 
-        if should_seed:
-            storage.mark_seen(new_items, notified=False)
-            result.seeded = True
-            logger.info(
-                "Initial seed completed: recorded %d matching hackathons without sending alerts.",
-                len(new_items),
-            )
-        elif new_items:
+        # Persist LLM-rejected items so they aren't re-evaluated on subsequent runs
+        if llm_rejected and test_llm_count <= 0:
+            storage.mark_seen(llm_rejected, notified=False)
+
+        if items_to_notify:
             if not notifiers:
                 logger.warning(
-                    "Found %d new hackathons, but no notification channels are configured. "
-                    "Recording them as seen.",
-                    len(new_items),
+                    "Found %d hackathons to notify, but no notification channels are configured.",
+                    len(items_to_notify),
                 )
-                storage.mark_seen(new_items, notified=False)
+                if test_llm_count <= 0:
+                    storage.mark_seen(items_to_notify, notified=False)
             else:
                 for notifier in notifiers:
                     try:
-                        notifier.send_hackathons(client, new_items)
+                        notifier.send_hackathons(client, items_to_notify)
                         result.notified_channels.append(notifier.name)
                     except Exception:
                         logger.exception("Notifier '%s' failed", notifier.name)
 
-                if result.notified_channels:
-                    storage.mark_seen(new_items, notified=True)
-                else:
-                    logger.error(
-                        "All configured notifiers failed; leaving %d items unmarked for retry.",
-                        len(new_items),
-                    )
+                if test_llm_count <= 0:
+                    if result.notified_channels:
+                        storage.mark_seen(items_to_notify, notified=True)
+                    else:
+                        logger.error(
+                            "All configured notifiers failed; leaving %d items unmarked for retry.",
+                            len(items_to_notify),
+                        )
         else:
-            logger.info("No new matching hackathons this cycle.")
+            logger.info("No new matching hackathons to notify this cycle.")
 
         if result.source_errors and config.notifications.alert_on_source_error and notifiers:
             lines = [f"- **{k}**: `{v}`" for k, v in result.source_errors.items()]
@@ -177,6 +214,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Send notifications even on an empty database (overrides seed_on_first_run).",
     )
     parser.add_argument(
+        "--no-llm",
+        action="store_true",
+        help="Skip LLM personalized scoring even if LLM_API_KEY is configured.",
+    )
+    parser.add_argument(
+        "--test-llm",
+        type=int,
+        default=0,
+        metavar="N",
+        help="Sample latest N rule-matched hackathons (ignoring seen DB) to test LLM + push.",
+    )
+    parser.add_argument(
         "--log-level",
         default="INFO",
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
@@ -220,6 +269,8 @@ def main(argv: list[str] | None = None) -> int:
                     dry_run=args.dry_run,
                     seed=args.seed,
                     force_notify=args.force_notify,
+                    no_llm=args.no_llm,
+                    test_llm_count=args.test_llm,
                 )
             except Exception:
                 logger.exception("Unhandled error in polling cycle")
@@ -236,12 +287,15 @@ def main(argv: list[str] | None = None) -> int:
         dry_run=args.dry_run,
         seed=args.seed,
         force_notify=args.force_notify,
+        no_llm=args.no_llm,
+        test_llm_count=args.test_llm,
     )
     logger.info(
-        "Done: fetched=%d, filtered=%d, new=%d, notified=%s, errors=%d",
+        "Done: fetched=%d, filtered=%d, new=%d, llm_rejected=%d, notified=%s, errors=%d",
         result.fetched_total,
         result.filtered_total,
         result.new_total,
+        result.llm_rejected_total,
         result.notified_channels or "none",
         len(result.source_errors),
     )
