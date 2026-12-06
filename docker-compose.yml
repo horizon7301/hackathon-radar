@@ -1,0 +1,12 @@
+services:
+  hackathon-radar:
+    build: .
+    container_name: hackathon-radar
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./data:/app/data
+    # Check every 60 minutes (3600s)
+    command: ["--config", "/app/config.yaml", "--interval", "3600"]

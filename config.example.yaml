@@ -1,0 +1,59 @@
+# Copy this file to config.yaml and customize as needed.
+# Secrets (tokens, webhook URLs) should be placed in .env or environment variables.
+
+storage:
+  db_path: "data/hackathons.db"
+
+sources:
+  devpost:
+    enabled: true
+    # Fetch open and upcoming hackathons sorted by recently added
+    statuses: ["open", "upcoming"]
+    max_pages: 5
+  dorahacks:
+    enabled: true
+    statuses: ["ongoing", "upcoming"]
+    page_size: 20
+    max_pages: 5
+  mlh:
+    enabled: true
+    # Empty list means auto-detect current year and next year seasons
+    seasons: []
+
+filters:
+  # Always keep online hackathons
+  include_online: true
+  # Hybrid hackathons allow online participation
+  include_hybrid: true
+  # In-person hackathons: keep only matching regions.
+  # Supported presets: "CN_MAINLAND", "ALL", "NONE"
+  in_person_regions: ["CN_MAINLAND"]
+  # Optional extra location keywords to allow for in-person events
+  extra_location_keywords: []
+  # Exclude invite-only / private hackathons
+  exclude_invite_only: true
+
+notifications:
+  # On the very first run with an empty database, record existing hackathons
+  # without spamming notifications (recommended: true).
+  seed_on_first_run: true
+  # Send a health alert if any enabled source fails to fetch
+  alert_on_source_error: true
+
+  wechat:
+    # Supported providers: "pushplus", "wxpusher", "serverchan", "wecom"
+    # Enable one or more by setting their token/webhook in .env
+    pushplus:
+      enabled: false
+      channel: "wechat"
+      template: "markdown"
+    wxpusher:
+      enabled: false
+    serverchan:
+      enabled: false
+    wecom:
+      enabled: false
+
+  discord:
+    enabled: false
+    username: "Hackathon Radar"
