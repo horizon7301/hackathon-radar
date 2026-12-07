@@ -48,7 +48,7 @@ def test_extract_json_handles_markdown_fence():
     assert parsed["reviews"][0]["score"] == 9
 
 
-def test_llm_filter_scores_sorts_and_filters():
+def test_llm_filter_scores_sorts_and_filters(caplog):
     payload = {
         "reviews": [
             {
@@ -92,7 +92,10 @@ def test_llm_filter_scores_sorts_and_filters():
     )
     llm_filter = LLMFilter(cfg)
 
-    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+    with (
+        caplog.at_level("INFO", logger="hackathon_radar.llm"),
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+    ):
         kept, rejected = llm_filter.filter_and_annotate(client, _sample_hackathons())
 
     # Sorted by score descending: dorahacks:3 (10) -> devpost:1 (9)
@@ -102,6 +105,8 @@ def test_llm_filter_scores_sorts_and_filters():
 
     assert [h.unique_key for h in rejected] == ["devpost:2"]
     assert rejected[0].llm_review is not None and rejected[0].llm_review.score == 3
+    assert "[KEPT 10/10] [dorahacks] Shanghai Frontier AI Buildathon" in caplog.text
+    assert "[REJECTED 3/10] [devpost] High School Intro Coding Jam" in caplog.text
 
 
 def test_llm_filter_fail_open_on_api_error():

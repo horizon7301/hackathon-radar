@@ -221,7 +221,18 @@ class LLMFilter:
                     continue
 
                 h.llm_review = review
-                if review.score >= self.config.min_score:
+                is_kept = review.score >= self.config.min_score
+                decision = "KEPT" if is_kept else "REJECTED"
+                logger.info(
+                    "[llm] [%s %d/10] [%s] %s | 理由: %s | %s",
+                    decision,
+                    review.score,
+                    h.source,
+                    h.title,
+                    review.reason_zh or review.summary_zh or "无",
+                    h.url,
+                )
+                if is_kept:
                     kept.append(h)
                 else:
                     rejected.append(h)
